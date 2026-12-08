@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from typing import Any
+import urllib.error
+import urllib.request
 
 PROVIDER_KEY = "deepseek"
 SERVICE_NAME = f"ai.provider.{PROVIDER_KEY}"
@@ -31,7 +34,7 @@ _METADATA: dict[str, Any] = {
     "icon": "icon-[ri--deepseek-line]",
     "default_executable": DEFAULT_EXECUTABLE,
     "supports_native_session": True,
-    "supports_model_override": False,
+    "supports_model_override": True,
     "supports_dynamic_mcp": False,
     "suggested_models": [],
     "credential_fields": [
@@ -163,9 +166,42 @@ class DeepSeekProvider:
     def build_version_command(self, executable: str) -> list[str]:
         return [str(executable or DEFAULT_EXECUTABLE), "--version"]
 
+    def list_models(self, request: dict) -> list[str]:
+        env = request.get("env") if isinstance(request.get("env"), dict) else {}
+        api_key = str(env.get("DEEPSEEK_API_KEY") or "").strip()
+        if not api_key:
+            raise ValueError("未配置 DEEPSEEK_API_KEY，无法从 DeepSeek 接口拉取模型列表。")
+        base_url = str(env.get("DEEPSEEK_BASE_URL") or "https://api.deepseek.com").strip().rstrip("/")
+        url = f"{base_url}/models" if base_url.endswith("/v1") else f"{base_url}/v1/models"
+        headers = {
+            "Accept": "application/json",
+            "Authorization": f"Bearer {api_key}",
+            "x-api-key": api_key,
+        }
+        timeout = float(request.get("timeout_seconds") or 15)
+        http_request = urllib.request.Request(url, headers=headers, method="GET")
+        try:
+            with urllib.request.urlopen(http_request, timeout=timeout) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"拉取 DeepSeek 模型列表失败（HTTP {exc.code}）。") from exc
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            raise RuntimeError(f"拉取 DeepSeek 模型列表失败：{exc}") from exc
+        items = payload.get("data") if isinstance(payload, dict) else payload
+        if not isinstance(items, list):
+            return []
+        models: list[str] = []
+        for item in items:
+            if isinstance(item, dict) and item.get("id"):
+                models.append(str(item["id"]).strip())
+            elif isinstance(item, str) and item.strip():
+                models.append(item.strip())
+        return list(dict.fromkeys(models))
+
     def build_command(self, request: dict) -> dict:
         prompt = str(request.get("prompt") or "")
         executable = str(request.get("executable") or "").strip() or DEFAULT_EXECUTABLE
+        model = str(request.get("model") or "").strip()
         session_id = str(request.get("native_session_id") or "").strip()
         extra_args = _string_list(request.get("extra_args"), "extra_args")
         options = request.get("options") or {}
@@ -173,11 +209,27 @@ class DeepSeekProvider:
             raise ValueError("options 必须是对象。")
         permission_mode = _select(options, "permission_mode", PERMISSION_MODE_CHOICES, "权限预设")
         approval_policy = _select(options, "approval_policy", APPROVAL_POLICY_CHOICES, "确认策略")
-        # dsh headless 没有模型参数（supports_model_override=False），request["model"] 不参与命令。
+        if model and not re.match(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$", model):
+            raise ValueError(f"不支持的 DeepSeek 模型名称：{model}")
 
         if request.get("mcp_servers"):
             raise ValueError(f"{DISPLAY_NAME} 暂不支持按次动态挂载 MCP 服务。")
-        argv = [executable, "--profile", "headless", "--json"]
+        temp_files: list[dict[str, str]] = []
+        argv = [executable, "--profile", "headless"]
+        if model:
+            runtime_dir = str(request.get("runtime_dir") or "").strip().rstrip("/")
+            if not runtime_dir:
+                raise ValueError("指定 DeepSeek 模型时缺少 runtime_dir。")
+            patch_rel_path = "dsh_model_patch.yaml"
+            patch_content = (
+                "- id: agent-default-model\n"
+                "  config:\n"
+                "    provider: deepseek-official\n"
+                f"    model: {json.dumps(model, ensure_ascii=False)}\n"
+            )
+            temp_files.append({"rel_path": patch_rel_path, "content": patch_content, "mode": "0600"})
+            argv += ["--patch", f"{runtime_dir}/{patch_rel_path}"]
+        argv.append("--json")
         if session_id:
             argv += ["--session-id", session_id]
         if permission_mode != OPTION_DEFAULT:
@@ -186,7 +238,10 @@ class DeepSeekProvider:
             argv += ["--approval-policy", approval_policy]
         argv += extra_args
         argv.append("-")
-        return {"argv": argv, "stdin": prompt}
+        result: dict[str, Any] = {"argv": argv, "stdin": prompt}
+        if temp_files:
+            result["temp_files"] = temp_files
+        return result
 
     # ------------------------------------------------------------------ parse
 

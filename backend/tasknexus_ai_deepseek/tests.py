@@ -63,7 +63,7 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(metadata["icon"], "icon-[ri--deepseek-line]")
         self.assertEqual(metadata["default_executable"], "dsh")
         self.assertTrue(metadata["supports_native_session"])
-        self.assertFalse(metadata["supports_model_override"])
+        self.assertTrue(metadata["supports_model_override"])
         self.assertEqual(metadata["secret_env_keys"], ["DEEPSEEK_API_KEY"])
         self.assertEqual(
             {field["key"]: field["type"] for field in metadata["credential_fields"]},
@@ -132,9 +132,33 @@ class BuildCommandTests(unittest.TestCase):
             ],
         )
 
-    def test_model_is_not_passed(self):
-        command = DeepSeekProvider().build_command(_request(model="deepseek-v4-pro"))
-        self.assertEqual(command["argv"], self.BASE + ["-"])
+    def test_model_uses_patch_temp_file_before_app_args(self):
+        command = DeepSeekProvider().build_command(
+            _request(model="deepseek-v4-pro", runtime_dir="/data/workspaces/1/.tn_runtime/9")
+        )
+        self.assertEqual(
+            command["argv"],
+            [
+                "dsh",
+                "--profile",
+                "headless",
+                "--patch",
+                "/data/workspaces/1/.tn_runtime/9/dsh_model_patch.yaml",
+                "--json",
+                "-",
+            ],
+        )
+        self.assertEqual(len(command["temp_files"]), 1)
+        self.assertEqual(command["temp_files"][0]["rel_path"], "dsh_model_patch.yaml")
+        self.assertIn("provider: deepseek-official", command["temp_files"][0]["content"])
+        self.assertIn('model: "deepseek-v4-pro"', command["temp_files"][0]["content"])
+
+    def test_model_requires_runtime_dir_and_rejects_invalid_name(self):
+        provider = DeepSeekProvider()
+        with self.assertRaises(ValueError):
+            provider.build_command(_request(model="deepseek-v4-pro"))
+        with self.assertRaises(ValueError):
+            provider.build_command(_request(model="--bad", runtime_dir="/data/workspaces/1/.tn_runtime/9"))
 
     def test_default_options_are_not_passed(self):
         command = DeepSeekProvider().build_command(
@@ -321,6 +345,50 @@ class FinalizeTests(unittest.TestCase):
         self.assertFalse(provider.get_metadata()["supports_dynamic_mcp"])
         with self.assertRaises(ValueError):
             provider.build_command({"prompt": "hi", "mcp_servers": [{"name": "gat", "url": "http://x"}]})
+
+
+class ListModelsTests(unittest.TestCase):
+    def test_list_models_queries_deepseek_endpoint(self):
+        from unittest.mock import patch
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "data": [
+                        {"id": "deepseek-flash"},
+                        {"id": "deepseek-v4-pro"},
+                        {"id": "deepseek-flash"},
+                    ]
+                }).encode("utf-8")
+
+        captured = {}
+
+        def fake_urlopen(request, timeout=None):
+            captured["url"] = request.full_url
+            captured["headers"] = dict(request.header_items())
+            return FakeResponse()
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            models = DeepSeekProvider().list_models({
+                "env": {
+                    "DEEPSEEK_API_KEY": "sk-ds-test",
+                    "DEEPSEEK_BASE_URL": "https://api.deepseek.com",
+                },
+            })
+        self.assertEqual(models, ["deepseek-flash", "deepseek-v4-pro"])
+        self.assertEqual(captured["url"], "https://api.deepseek.com/v1/models")
+        self.assertEqual(captured["headers"]["Authorization"], "Bearer sk-ds-test")
+        self.assertEqual(captured["headers"]["X-api-key"], "sk-ds-test")
+
+    def test_list_models_raises_without_api_key(self):
+        with self.assertRaises(ValueError):
+            DeepSeekProvider().list_models({"env": {}})
 
 
 if __name__ == "__main__":
