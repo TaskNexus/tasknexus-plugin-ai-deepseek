@@ -64,7 +64,14 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(metadata["default_executable"], "dsh")
         self.assertTrue(metadata["supports_native_session"])
         self.assertFalse(metadata["supports_model_override"])
-        self.assertEqual(metadata["secret_env_keys"], ["DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"])
+        self.assertEqual(metadata["secret_env_keys"], ["DEEPSEEK_API_KEY"])
+        self.assertEqual(
+            {field["key"]: field["type"] for field in metadata["credential_fields"]},
+            {
+                "DEEPSEEK_API_KEY": "secret",
+                "DEEPSEEK_BASE_URL": "url",
+            },
+        )
         fields = {field["key"]: field for field in metadata["option_fields"]}
         self.assertEqual(fields["permission_mode"]["dangerous_values"], ["danger-full-access"])
         self.assertEqual(
@@ -307,6 +314,13 @@ class FinalizeTests(unittest.TestCase):
                 {"type": "error", "message": "terminated"},
             ],
         )
+
+
+    def test_dynamic_mcp_rejected_cleanly(self):
+        provider = DeepSeekProvider()
+        self.assertFalse(provider.get_metadata()["supports_dynamic_mcp"])
+        with self.assertRaises(ValueError):
+            provider.build_command({"prompt": "hi", "mcp_servers": [{"name": "gat", "url": "http://x"}]})
 
 
 if __name__ == "__main__":

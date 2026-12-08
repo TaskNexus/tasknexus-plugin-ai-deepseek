@@ -32,8 +32,25 @@ _METADATA: dict[str, Any] = {
     "default_executable": DEFAULT_EXECUTABLE,
     "supports_native_session": True,
     "supports_model_override": False,
+    "supports_dynamic_mcp": False,
     "suggested_models": [],
-    "secret_env_keys": ["DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"],
+    "credential_fields": [
+        {
+            "key": "DEEPSEEK_API_KEY",
+            "label": "API Key",
+            "type": "secret",
+            "placeholder": "sk-...",
+            "description": "留空则使用 Runner HOME 中的 CLI 配置。",
+        },
+        {
+            "key": "DEEPSEEK_BASE_URL",
+            "label": "API Base URL",
+            "type": "url",
+            "placeholder": "https://api.deepseek.com",
+            "description": "自定义中转或私有部署地址；留空使用官方默认地址。",
+        },
+    ],
+    "secret_env_keys": ["DEEPSEEK_API_KEY"],
     "option_fields": [
         {
             "key": "permission_mode",
@@ -158,6 +175,8 @@ class DeepSeekProvider:
         approval_policy = _select(options, "approval_policy", APPROVAL_POLICY_CHOICES, "确认策略")
         # dsh headless 没有模型参数（supports_model_override=False），request["model"] 不参与命令。
 
+        if request.get("mcp_servers"):
+            raise ValueError(f"{DISPLAY_NAME} 暂不支持按次动态挂载 MCP 服务。")
         argv = [executable, "--profile", "headless", "--json"]
         if session_id:
             argv += ["--session-id", session_id]
