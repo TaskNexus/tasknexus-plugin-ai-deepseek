@@ -92,6 +92,18 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(DeepSeekProvider().build_version_command("/usr/local/bin/dsh"), ["/usr/local/bin/dsh", "--version"])
         self.assertEqual(DeepSeekProvider().build_version_command(""), ["dsh", "--version"])
 
+    def test_option_scope_and_presets(self):
+        provider = DeepSeekProvider()
+        metadata = provider.get_metadata()
+        self.assertEqual(
+            {f["key"]: f["scope"] for f in metadata["option_fields"]},
+            {"permission_mode": "runtime", "approval_policy": "runtime"},
+        )
+        self.assertEqual(metadata["supported_presets"], {"execution_mode": ["read_only", "workspace_edit", "auto"]})
+        self.assertEqual(provider.resolve_presets({"execution_mode": "read_only"}), {"permission_mode": "read-only"})
+        self.assertEqual(provider.resolve_presets({"execution_mode": "workspace_edit"}), {"permission_mode": "workspace-write"})
+        self.assertEqual(provider.resolve_presets({"execution_mode": "auto"}), {"permission_mode": "danger-full-access"})
+
 
 class BuildCommandTests(unittest.TestCase):
     BASE = ["dsh", "--profile", "headless", "--json"]

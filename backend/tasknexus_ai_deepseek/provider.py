@@ -36,6 +36,9 @@ _METADATA: dict[str, Any] = {
     "supports_native_session": True,
     "supports_model_override": True,
     "supports_dynamic_mcp": False,
+    "supported_presets": {
+        "execution_mode": ["read_only", "workspace_edit", "auto"],
+    },
     "suggested_models": [],
     "credential_fields": [
         {
@@ -59,6 +62,7 @@ _METADATA: dict[str, Any] = {
             "key": "permission_mode",
             "label": "权限预设",
             "type": "select",
+            "scope": "runtime",
             "choices": [
                 {"value": OPTION_DEFAULT, "label": "默认（profile 默认 workspace-write）"},
                 {"value": "read-only", "label": "只读"},
@@ -77,6 +81,7 @@ _METADATA: dict[str, Any] = {
             "key": "approval_policy",
             "label": "确认策略",
             "type": "select",
+            "scope": "runtime",
             "choices": [
                 {"value": OPTION_DEFAULT, "label": "默认（跟随权限预设）"},
                 {"value": "ask", "label": "ask：需要确认"},
@@ -153,6 +158,18 @@ class DeepSeekProvider:
 
     def get_metadata(self) -> dict:
         return copy.deepcopy(_METADATA)
+
+    def resolve_presets(self, presets: dict) -> dict:
+        resolved: dict[str, Any] = {}
+        execution_mode = str(presets.get("execution_mode") or "").strip()
+        mode_map = {
+            "read_only": "read-only",
+            "workspace_edit": "workspace-write",
+            "auto": "danger-full-access",
+        }
+        if execution_mode in mode_map:
+            resolved["permission_mode"] = mode_map[execution_mode]
+        return resolved
 
     def create_parse_state(self) -> dict:
         return {
