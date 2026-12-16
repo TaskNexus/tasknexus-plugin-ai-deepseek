@@ -27,6 +27,8 @@ STDERR_TAIL_CHARS = 2000
 OPTION_DEFAULT = "default"
 PERMISSION_MODE_CHOICES = (OPTION_DEFAULT, "read-only", "workspace-write", "danger-full-access")
 APPROVAL_POLICY_CHOICES = (OPTION_DEFAULT, "ask", "never")
+MCP_SERVER_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+MCP_HTTP_TRANSPORTS = frozenset({"http", "streamable-http", "streamable_http"})
 
 _METADATA: dict[str, Any] = {
     "provider": PROVIDER_KEY,
@@ -35,7 +37,7 @@ _METADATA: dict[str, Any] = {
     "default_executable": DEFAULT_EXECUTABLE,
     "supports_native_session": True,
     "supports_model_override": True,
-    "supports_dynamic_mcp": False,
+    "supports_dynamic_mcp": True,
     "supported_presets": {
         "execution_mode": ["read_only", "workspace_edit", "auto"],
     },
@@ -128,6 +130,45 @@ def _int_or_none(value: Any) -> int | None:
     if isinstance(value, float):
         return int(value)
     return None
+
+
+def _build_mcp_patch_yaml(mcp_servers: list[dict[str, Any]]) -> str:
+    lines = ["- insert:"]
+    seen_names: set[str] = set()
+    for index, server in enumerate(mcp_servers):
+        if not isinstance(server, dict):
+            raise ValueError("mcp_servers 元素必须是对象。")
+        server_name = str(server.get("name") or "").strip()
+        if not MCP_SERVER_NAME_PATTERN.match(server_name):
+            raise ValueError(f"不支持的 DeepSeek MCP 服务名称：{server_name}")
+        if server_name in seen_names:
+            raise ValueError(f"重复的 DeepSeek MCP 服务名称：{server_name}")
+        seen_names.add(server_name)
+        transport = str(server.get("transport") or "http").strip().lower()
+        if transport not in MCP_HTTP_TRANSPORTS:
+            raise ValueError(f"DeepSeek 暂不支持的 MCP 传输类型：{transport}")
+        url = str(server.get("url") or "").strip()
+        if not url.startswith(("http://", "https://")):
+            raise ValueError(f"无效的 DeepSeek MCP 服务地址：{url}")
+        headers = server.get("headers") or {}
+        if not isinstance(headers, dict):
+            raise ValueError(f"DeepSeek MCP 服务 {server_name} 的 headers 必须是对象。")
+        lines.append(f'    - id: {json.dumps(f"tn-mcp-{index}", ensure_ascii=False)}')
+        lines.append('      name: "@deepseek-ai/dsh-mcp-client"')
+        lines.append("      config:")
+        lines.append('        transport: "streamable-http"')
+        lines.append(f"        serverName: {json.dumps(server_name, ensure_ascii=False)}")
+        lines.append(f"        url: {json.dumps(url, ensure_ascii=False)}")
+        if headers:
+            lines.append("        headers:")
+            for header_key, header_value in headers.items():
+                key_text = str(header_key or "").strip()
+                if not key_text:
+                    continue
+                lines.append(
+                    f"          {json.dumps(key_text, ensure_ascii=False)}: {json.dumps(str(header_value), ensure_ascii=False)}"
+                )
+    return "\n".join(lines) + "\n"
 
 
 def _reason_error(reason: Any) -> str | None:
@@ -251,12 +292,13 @@ class DeepSeekProvider:
         if model and not re.match(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$", model):
             raise ValueError(f"不支持的 DeepSeek 模型名称：{model}")
 
-        if request.get("mcp_servers"):
-            raise ValueError(f"{DISPLAY_NAME} 暂不支持按次动态挂载 MCP 服务。")
+        mcp_servers = request.get("mcp_servers") or []
+        if not isinstance(mcp_servers, list):
+            raise ValueError("mcp_servers 必须是列表。")
         temp_files: list[dict[str, str]] = []
         argv = [executable, "--profile", "headless"]
+        runtime_dir = str(request.get("runtime_dir") or "").strip().rstrip("/")
         if model:
-            runtime_dir = str(request.get("runtime_dir") or "").strip().rstrip("/")
             if not runtime_dir:
                 raise ValueError("指定 DeepSeek 模型时缺少 runtime_dir。")
             patch_rel_path = "dsh_model_patch.yaml"
@@ -268,6 +310,13 @@ class DeepSeekProvider:
             )
             temp_files.append({"rel_path": patch_rel_path, "content": patch_content, "mode": "0600"})
             argv += ["--patch", f"{runtime_dir}/{patch_rel_path}"]
+        if mcp_servers:
+            if not runtime_dir:
+                raise ValueError("挂载 DeepSeek 动态 MCP 时缺少 runtime_dir。")
+            mcp_patch_rel_path = "dsh_mcp_patch.yaml"
+            mcp_patch_content = _build_mcp_patch_yaml(mcp_servers)
+            temp_files.append({"rel_path": mcp_patch_rel_path, "content": mcp_patch_content, "mode": "0600"})
+            argv += ["--patch", f"{runtime_dir}/{mcp_patch_rel_path}"]
         argv.append("--json")
         if session_id:
             argv += ["--session-id", session_id]

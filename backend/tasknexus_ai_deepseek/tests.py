@@ -352,11 +352,66 @@ class FinalizeTests(unittest.TestCase):
         )
 
 
-    def test_dynamic_mcp_rejected_cleanly(self):
+    def test_dynamic_mcp_generates_patch_temp_file_and_validates(self):
         provider = DeepSeekProvider()
-        self.assertFalse(provider.get_metadata()["supports_dynamic_mcp"])
+        self.assertTrue(provider.get_metadata()["supports_dynamic_mcp"])
+        command = provider.build_command(
+            _request(
+                model="deepseek-flash",
+                runtime_dir="__TN_RUNTIME_DIR__",
+                mcp_servers=[
+                    {
+                        "name": "tasknexus",
+                        "transport": "http",
+                        "url": "https://tn.example.com/mcp",
+                        "headers": {
+                            "Authorization": "Bearer tnpat_secret",
+                            "X-TaskNexus-MCP-Tools": "autotest_perf_*",
+                        },
+                    }
+                ],
+            )
+        )
+        self.assertEqual(
+            command["argv"],
+            [
+                "dsh",
+                "--profile",
+                "headless",
+                "--patch",
+                "__TN_RUNTIME_DIR__/dsh_model_patch.yaml",
+                "--patch",
+                "__TN_RUNTIME_DIR__/dsh_mcp_patch.yaml",
+                "--json",
+                "-",
+            ],
+        )
+        mcp_file = next(item for item in command["temp_files"] if item["rel_path"] == "dsh_mcp_patch.yaml")
+        self.assertEqual(mcp_file["mode"], "0600")
+        self.assertIn("- insert:", mcp_file["content"])
+        self.assertIn('name: "@deepseek-ai/dsh-mcp-client"', mcp_file["content"])
+        self.assertIn('transport: "streamable-http"', mcp_file["content"])
+        self.assertIn('serverName: "tasknexus"', mcp_file["content"])
+        self.assertIn('url: "https://tn.example.com/mcp"', mcp_file["content"])
+        self.assertIn('"Authorization": "Bearer tnpat_secret"', mcp_file["content"])
+        self.assertIn('"X-TaskNexus-MCP-Tools": "autotest_perf_*"', mcp_file["content"])
+
         with self.assertRaises(ValueError):
-            provider.build_command({"prompt": "hi", "mcp_servers": [{"name": "gat", "url": "http://x"}]})
+            provider.build_command(_request(mcp_servers=[{"name": "tasknexus", "url": "http://x"}]))
+        with self.assertRaises(ValueError):
+            provider.build_command(
+                _request(
+                    runtime_dir="__TN_RUNTIME_DIR__",
+                    mcp_servers=[{"name": "bad name!", "url": "http://x"}],
+                )
+            )
+        with self.assertRaises(ValueError):
+            provider.build_command(
+                _request(
+                    runtime_dir="__TN_RUNTIME_DIR__",
+                    mcp_servers=[{"name": "tasknexus", "transport": "stdio", "url": "http://x"}],
+                )
+            )
 
 
 class ListModelsTests(unittest.TestCase):
