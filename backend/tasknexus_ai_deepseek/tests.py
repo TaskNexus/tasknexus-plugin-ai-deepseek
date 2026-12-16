@@ -315,6 +315,17 @@ class LineParseTests(unittest.TestCase):
         ])
         self.assertEqual(_of(events, "usage"), [{"type": "usage", "input_tokens": 10, "output_tokens": 3}])
 
+    def test_final_appends_missing_delta_tail_when_text_event_was_truncated(self):
+        full_text = "```json\n" + ("中" * 4000) + "\n```"
+        truncated_text = full_text[:2730]
+        events, _ = _parse_lines([
+            json.dumps({"type": "text", "text": "前置说明"}),
+            json.dumps({"type": "text", "text": truncated_text}),
+            json.dumps({"type": "final", "sessionId": "s", "reason": {"kind": "completed"}, "text": full_text}),
+        ])
+        self.assertEqual(_joined(events, "delta"), "前置说明\n\n" + full_text)
+        self.assertEqual(_of(events, "message"), [{"type": "message", "text": full_text}])
+
 
 class FinalizeTests(unittest.TestCase):
     def test_success_returns_nothing(self):

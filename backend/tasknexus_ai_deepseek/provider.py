@@ -217,6 +217,7 @@ class DeepSeekProvider:
             "session_id": "",
             "error_emitted": False,
             "text_emitted": False,
+            "last_text": "",
             "usage": {},
             "usage_emitted": False,
         }
@@ -403,10 +404,11 @@ class DeepSeekProvider:
     def _text_event(text: Any, state: dict) -> list[dict]:
         if not isinstance(text, str) or not text:
             return []
-        # dsh 每步提交一段完整正文，多段之间补空行。
+        raw_text = text
         if state.get("text_emitted"):
             text = "\n\n" + text
         state["text_emitted"] = True
+        state["last_text"] = raw_text
         return [{"type": "delta", "text": text}]
 
     @staticmethod
@@ -460,6 +462,10 @@ class DeepSeekProvider:
         events = self._session_event(payload.get("sessionId"), state)
         text = payload.get("text")
         if isinstance(text, str) and text:
+            last_text = str(state.get("last_text") or "")
+            if last_text and text.startswith(last_text) and len(text) > len(last_text):
+                events.append({"type": "delta", "text": text[len(last_text) :]})
+                state["last_text"] = text
             events.append({"type": "message", "text": text})
         events += self._flush_usage(state)
         error = _reason_error(payload.get("reason"))
