@@ -1,15 +1,92 @@
-from plugin_system.base import TaskNexusPlugin
+from __future__ import annotations
 
-from .provider import SERVICE_NAME, DeepSeekProvider
+import re
+from typing import Any
+
+from plugin_system.base import PluginGlobalConfigHandler, TaskNexusPlugin
+
+from .provider import DEFAULT_EXECUTABLE, DISPLAY_NAME, PROVIDER_KEY, SERVICE_NAME, DeepSeekProvider
 
 PLUGIN_ID = "ai_deepseek"
+MODULE_ID = f"ai.{PROVIDER_KEY}"
+MODULE_PROVIDER_SERVICE_NAME = f"agent.module_provider.{PLUGIN_ID}"
+NPM_PACKAGE = "@deepseek-ai/dsh"
+MODULE_BINS = {DEFAULT_EXECUTABLE: f"node_modules/.bin/{DEFAULT_EXECUTABLE}"}
+MODULE_CHECK = [DEFAULT_EXECUTABLE, "--version"]
+VERSION_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
+
+
+def load_cli_version() -> str:
+    from plugin_system.models import PluginGlobalConfig
+
+    record = PluginGlobalConfig.objects.filter(plugin_id=PLUGIN_ID).first()
+    if record is None:
+        return ""
+    return record.config.get("cli_version", "").strip()
+
+
+class DeepSeekGlobalConfigHandler(PluginGlobalConfigHandler):
+    plugin_id = PLUGIN_ID
+
+    def get_default_config(self) -> dict[str, Any]:
+        return {"cli_version": ""}
+
+    def normalize_config(self, value: object) -> dict[str, Any]:
+        data = super().normalize_config(value)
+        raw_version = data.get("cli_version", "")
+        if not isinstance(raw_version, str):
+            raise ValueError("cli_version 必须是字符串。")
+        cli_version = raw_version.strip()
+        if cli_version and not VERSION_PATTERN.match(cli_version):
+            raise ValueError(f"CLI 版本号格式无效：{cli_version}")
+        return {"cli_version": cli_version}
+
+
+class DeepSeekModuleProvider:
+    def get_module_specs(self, agent: dict[str, Any]) -> list[dict[str, Any]]:
+        if "ai" not in (agent.get("features") or []):
+            return []
+        cli_version = load_cli_version()
+        if not cli_version:
+            return []
+        return [
+            {
+                "id": MODULE_ID,
+                "kind": "tool",
+                "version": cli_version,
+                "requires": ["runtime.node"],
+                "bins": dict(MODULE_BINS),
+                "entry": [],
+                "check": list(MODULE_CHECK),
+            }
+        ]
+
+    def get_module_catalog(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": MODULE_ID,
+                "name": DISPLAY_NAME,
+                "kind": "tool",
+                "source_type": "npm",
+                "package": NPM_PACKAGE,
+                "default_version": load_cli_version(),
+                "bins": dict(MODULE_BINS),
+                "check": list(MODULE_CHECK),
+            }
+        ]
 
 
 class AiDeepSeekPlugin(TaskNexusPlugin):
     plugin_id = PLUGIN_ID
     name = "AI Agent：DeepSeek（dsh）"
-    version = "1.0.0"
+    version = "2.0.0"
     description = "为 AI 底座插件提供 DeepSeek Harness（dsh）适配：命令构造、headless JSON 事件解析与原生续聊。"
 
-    def get_services(self) -> dict:
-        return {SERVICE_NAME: DeepSeekProvider()}
+    def get_global_config_handler(self) -> PluginGlobalConfigHandler:
+        return DeepSeekGlobalConfigHandler()
+
+    def get_services(self) -> dict[str, Any]:
+        return {
+            SERVICE_NAME: DeepSeekProvider(),
+            MODULE_PROVIDER_SERVICE_NAME: DeepSeekModuleProvider(),
+        }
