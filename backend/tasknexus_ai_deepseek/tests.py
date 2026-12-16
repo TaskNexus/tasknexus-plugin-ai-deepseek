@@ -402,6 +402,21 @@ class ListModelsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             DeepSeekProvider().list_models({"env": {}})
 
+    def test_build_list_models_http_request_and_parse_response(self):
+        provider = DeepSeekProvider()
+        spec = provider.build_list_models_http_request({
+            "DEEPSEEK_API_KEY": "sk-ds-test",
+            "DEEPSEEK_BASE_URL": "https://api.deepseek.com/anthropic/",
+        })
+        self.assertEqual(spec["url"], "https://api.deepseek.com/v1/models")
+        self.assertEqual(spec["headers"]["Authorization"], "Bearer sk-ds-test")
+        self.assertEqual(spec["headers"]["x-api-key"], "sk-ds-test")
+        models = provider.parse_models_http_response(
+            json.dumps({"data": [{"id": "deepseek-flash"}, {"id": "deepseek-chat"}, {"id": "deepseek-flash"}]})
+        )
+        self.assertEqual(models, ["deepseek-flash", "deepseek-chat"])
+        self.assertEqual(provider.parse_models_http_response("not-json"), [])
+
 
 class ModuleProviderTests(unittest.TestCase):
     def test_set_module_version_and_after_save(self):
