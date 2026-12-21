@@ -102,7 +102,7 @@ class DeepSeekModuleProvider:
 
 class AiDeepSeekPlugin(TaskNexusPlugin):
     plugin_id = PLUGIN_ID
-    name = "AI Agent：DeepSeek（dsh）"
+    name = DISPLAY_NAME
     version = "2.3.0"
     description = "为 AI 底座插件提供 DeepSeek Harness（dsh）适配：命令构造、headless JSON 事件解析与原生续聊。"
 

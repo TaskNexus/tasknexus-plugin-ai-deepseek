@@ -20,7 +20,7 @@ import urllib.request
 
 PROVIDER_KEY = "deepseek"
 SERVICE_NAME = f"ai.provider.{PROVIDER_KEY}"
-DISPLAY_NAME = "DeepSeek（dsh）"
+DISPLAY_NAME = "DeepSeek"
 DEFAULT_EXECUTABLE = "dsh"
 STDERR_TAIL_CHARS = 2000
 

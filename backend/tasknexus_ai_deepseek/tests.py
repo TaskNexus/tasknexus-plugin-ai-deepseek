@@ -59,7 +59,7 @@ class MetadataTests(unittest.TestCase):
     def test_metadata_fields(self):
         metadata = DeepSeekProvider().get_metadata()
         self.assertEqual(metadata["provider"], "deepseek")
-        self.assertEqual(metadata["display_name"], "DeepSeek（dsh）")
+        self.assertEqual(metadata["display_name"], "DeepSeek")
         self.assertEqual(metadata["icon"], "icon-[ri--deepseek-line]")
         self.assertEqual(metadata["default_executable"], "dsh")
         self.assertTrue(metadata["supports_native_session"])
