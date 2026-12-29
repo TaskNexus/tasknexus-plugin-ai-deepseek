@@ -1,7 +1,7 @@
 {
   "id": "ai_deepseek",
   "name": "DeepSeek",
-  "version": "2.3.2",
+  "version": "2.3.3",
   "description": "为 AI 底座插件提供 DeepSeek Harness（dsh）适配：命令构造、headless JSON 事件解析与原生续聊（服务 ai.provider.deepseek）。",
   "author": "TaskNexus",
   "homepage": "https://github.com/TaskNexus/tasknexus-plugin-ai-deepseek",
@@ -21,7 +21,13 @@
     "entry": "tasknexus_ai_deepseek.plugin:AiDeepSeekPlugin",
     "app_label": "",
     "python_path": "backend",
-    "requirements": "backend/requirements.txt"
+    "requirements": "backend/requirements.txt",
+    "wasm": "wasm/ai_deepseek.wasm"
   },
-  "icon_dark": "_assets/icon_dark.svg"
+  "icon_dark": "_assets/icon_dark.svg",
+  "runtime": "wasm",
+  "services": [
+    "ai.provider.deepseek",
+    "agent.module_provider.ai_deepseek"
+  ]
 }
